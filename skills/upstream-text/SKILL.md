@@ -28,6 +28,6 @@ the document link. No full reports in comments, including collapsed `<details>` 
 Text linked from a public thread is public too.
 If the run's environment doesn't name the operator's login, no one counts as having summoned the bot as the operator.
 
-**Attribution:** end every pull request description, review and comment you write with the line `Generated-by: https://github.com/cgwalters/#llms`, as the `text-writing` skill says.
+**Attribution:** end every pull request description, review and comment you write with the line `Generated-by: https://github.com/jmarrero-bot#llms`, as the `text-writing` skill says.
 
 Commit messages follow the `commit-messages` skill.

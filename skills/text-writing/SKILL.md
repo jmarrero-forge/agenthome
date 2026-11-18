@@ -9,7 +9,7 @@ Shared rules for generated text, whatever the medium. The medium-specific skills
 
 ## Attribution
 
-Generated text carries the line `Generated-by: https://github.com/cgwalters/#llms`; for a commit it is a trailer, for a pull request, review or comment the last line. Leave it out of a commit when the run's instructions say the harness adds its own attribution trailer, so a commit never carries two. Never name a model, provider or tool. A deployment that sets its own attribution URL or trailer is authoritative for every medium, and a project's own guidelines win over both.
+Generated text carries the line `Generated-by: https://github.com/jmarrero-bot#llms`; for a commit it is a trailer, for a pull request, review or comment the last line. Leave it out of a commit when the run's instructions say the harness adds its own attribution trailer, so a commit never carries two. Never name a model, provider or tool. A deployment that sets its own attribution URL or trailer is authoritative for every medium, and a project's own guidelines win over both.
 
 ## Avoid text dumps
 
