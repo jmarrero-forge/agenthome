@@ -2,7 +2,7 @@
 
 Parity map: the test names below retain the names from tests/config.rs,
 tests/opencode_config.rs and tests/rules.rs. Their negative fixtures retain
-source order (32 role/tier, 9 provider + 3 runner, 8 + 24 rules mutations),
+source order (32 role/tier, 9 provider + 3 runner, 7 + 18 rules mutations),
 with later provider fixtures appended.
 Eval serialization tests now belong to agent-board, not configuration validation.
 """
@@ -34,14 +34,13 @@ ROLES = {
     "role-worker": ("Edit", "luna"),
     "role-review": ("ReadOnly", "sol"),
 }
-ATTRIBUTION = "Generated-by: https://github.com/jmarrero-bot#llms"
+ATTRIBUTION = "Generated-by: https://github.com/cgwalters/#llms"
 NOTICE = "> This text is LLM generated."
 NOTICE_EXEMPT = r"(^|/)(AGENTS|CLAUDE|SKILL)\.md$|^workflow/|^\.github/|^roles/"
 FORBIDDEN = [
-    r"\b(cgwalters|jmarrero)(-bot)?\b", "bot-land", "bot-pr", "bot-operator",
+    r"\bcgwalters(-bot)?\b", "bot-land", "bot-pr", "bot-operator",
     "bot-git", r"bootstrap\.md", "worker-preamble",
 ]
-AGENT_BOARD_COMMIT = "9d36c74f5b8a71f94d9a95583f473591f37ec001"
 
 
 def require(condition, message):
@@ -226,18 +225,21 @@ def check_roles(config, resolved):
 
 
 def check(config):
-    check_roles(config, check_tiers(config))
+    resolved = check_tiers(config)
+    check_roles(config, resolved)
+    return resolved
 
 
 def eval_bundle(config, arm):
-    """Render opt-in source profiles using the same validated resolver as lint.
+    """Render opt-in, skills-off source profiles using the validated tier resolver.
 
-    No provider, price, credential or permission scope is added. The complete
-    model map includes hidden helpers and the harness's embedded reviewer.
+    No provider, price, credential or permission scope is added. The model map
+    covers configured agents and all built-ins, including hidden helpers.
     """
     require(arm in ("single-strong", "single-cheap", "tiered"), "unknown eval arm")
-    check(config)
-    resolved = check_tiers(config)
+    resolved = check(config)
+    require(resolved["sol"] != resolved["luna"],
+            f"Evaluation requires distinct baselines: sol and luna both resolve to {resolved['sol']}")
     catalogue = copy.deepcopy(config["catalogue"])
     profile = copy.deepcopy(config["runner"])
     if arm == "tiered":
@@ -248,9 +250,10 @@ def eval_bundle(config, arm):
         model = resolved["sol" if arm == "single-strong" else "luna"]
         catalogue["model"] = catalogue["small_model"] = model
         profile["model"] = profile["small_model"] = model
-    # Explicitly cover opencode's implicit helpers and the embedded harness role.
+    # Inline entries define agents even when no matching agent file is installed.
+    # Route only configured agents and OpenCode built-ins, not skill-installed roles.
     names = set(catalogue.get("agent", {})) | set(profile["agent"]) | {
-        "build", "plan", "general", "explore", "compaction", "title", "summary", "diff-reviewer"}
+        "build", "plan", "general", "explore", "compaction", "title", "summary"}
     models = {}
     for name in sorted(names):
         base = catalogue.get("agent", {}).get(name, {})
@@ -293,8 +296,10 @@ class EvalBundleTests(unittest.TestCase):
                 self.assertEqual(bundle["opencode.json"]["provider"], config["catalogue"]["provider"])
                 self.assertEqual(profile["agent"]["general"]["permission"],
                                  config["runner"]["agent"]["general"]["permission"])
-                self.assertTrue({"summary", "compaction", "diff-reviewer", "build"} <=
+                self.assertTrue({"build", "plan", "general", "explore", "compaction", "title", "summary"} <=
                                 bundle["resolved-models.json"].keys())
+                self.assertNotIn("diff-reviewer", profile["agent"])
+                self.assertNotIn("diff-reviewer", bundle["resolved-models.json"])
                 if tier:
                     expected = check_tiers(config)[tier]
                     self.assertEqual(set(bundle["resolved-models.json"].values()), {expected})
@@ -314,6 +319,26 @@ class EvalBundleTests(unittest.TestCase):
             config["tiers"]["pools"][POOL]["luna"]["fallback"] = "luna"
             with self.assertRaises(ValueError):
                 eval_bundle(config, arm)
+
+    def test_bundles_reject_collapsed_baselines_without_restricting_normal_routing(self):
+        for use_fallback in (False, True):
+            config = load()
+            pool = config["tiers"]["pools"][POOL]
+            sol, luna = pool["sol"]["model"], pool["luna"]["model"]
+            pool["sol"]["model"] = None if use_fallback else luna
+            # Keep the normal routing and canonical roles aligned with the resolved tier.
+            config["profile"] = config["profile"].replace(sol, luna)
+            for source in (config["catalogue"], config["runner"]):
+                if source.get("model") == sol:
+                    source["model"] = luna
+                for agent in source["agent"].values():
+                    if agent.get("model") == sol:
+                        agent["model"] = luna
+            self.assertEqual(check(config)["sol"], luna)
+            for arm in ("single-strong", "single-cheap", "tiered"):
+                with self.subTest(arm=arm, use_fallback=use_fallback):
+                    with self.assertRaisesRegex(ValueError, "sol and luna both resolve"):
+                        eval_bundle(config, arm)
 
 
 def hostname(url):
@@ -456,12 +481,6 @@ def navigation(text):
     raise ValueError("has a Code navigation section")
 
 
-def actions_block(text):
-    blocks = re.findall(r"^```supervisor-actions\n(.*?)^```$", text, re.M | re.S)
-    require(len(blocks) == 1, "exactly one supervisor-actions block")
-    return blocks[0]
-
-
 class ConfigurationTests(unittest.TestCase):
     def test_configuration_is_valid(self):
         check(load())
@@ -512,7 +531,7 @@ class ConfigurationTests(unittest.TestCase):
             ("permission must be", "agent.role-worker.permission.task", "allow"),
             ("permission must be", "agent.role-plan.permission.edit", "allow"),
             ("mode must be primary", f"agent.{LEAD}.mode", "subagent"),
-            ("model must be praxis/gpt-6-luna, the luna tier's", "agent.role-worker.model", "praxis/gpt-6.2-astra"),
+            ("model must be praxis/gpt-6-luna, the luna tier's", "agent.role-worker.model", "praxis/gpt-6.3-astra"),
             ("model must be praxis/gpt-6.2-sol, the sol tier's", "agent.role-review.model", "praxis/gpt-6-luna"),
         ]:
             edits.append((message, lambda c, p=path, v=value: edit_profile(c, p, v)))
@@ -580,7 +599,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_reasoning_models_request_encrypted_reasoning_for_stateless_turns(self):
         models = load()["catalogue"]["provider"][POOL]["models"]
-        for name in ("gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-luna"):
+        for name in ("gpt-6.2-sol", "gpt-6.3-astra", "gpt-6-luna", "gpt-6.2-astra"):
             self.assertEqual(models[name]["options"]["include"], ["reasoning.encrypted_content"], name)
 
     def test_every_model_carries_its_list_price_so_opencode_reports_cost(self):
@@ -682,6 +701,13 @@ class RulesTests(unittest.TestCase):
         self.assertIn("ast-explore/SKILL.md", files)
         check_rules(read("opencode/AGENTS.md"), files)
 
+    def test_shared_supervisor_prompt_links_to_the_earlier_sessions_skill(self):
+        files = read_skills()
+        path = "earlier-sessions/SKILL.md"
+        self.assertIn(path, files)
+        link = f"https://github.com/cgwalters-forge/agenthome/blob/main/skills/{path}"
+        self.assertIn(f"]({link})", files["supervisor/SKILL.md"])
+
     def test_claude_runs_receive_the_same_standing_rules(self):
         claude = read("opencode/CLAUDE.md")
         self.assertEqual(claude, read("opencode/AGENTS.md"))
@@ -694,7 +720,7 @@ class RulesTests(unittest.TestCase):
 
     def test_issue_and_pr_body_guidance_keeps_operator_reading_bounded(self):
         self.assert_phrases([
-            "skills/upstream-text/SKILL.md", "skills/commit-messages/SKILL.md",
+            "skills/upstream-text/SKILL.md",
             "skills/supervisor/SKILL.md", ".github/agentic-job/profiles/supervisor.md",
         ], [
             "short Executive summary section (the ask or change, a few sentences)",
@@ -705,9 +731,49 @@ class RulesTests(unittest.TestCase):
 
     def test_every_run_receives_the_pr_and_comment_footer(self):
         text = read("skills/upstream-text/SKILL.md")
-        for phrase in (f"`{ATTRIBUTION}`", "never name a model, provider or tool",
+        for phrase in (f"`{ATTRIBUTION}`", "`text-writing` skill",
                        "Text linked from a public thread is public too."):
             self.assertIn(phrase, text)
+        text = normalized(read("skills/text-writing/SKILL.md"))
+        for phrase in (f"`{ATTRIBUTION}`", "Never name a model, provider or tool",
+                       "harness adds its own attribution trailer"):
+            self.assertIn(phrase, text)
+
+    def test_text_writing_requires_a_self_edit_pass(self):
+        text = normalized(read("skills/text-writing/SKILL.md"))
+        for phrase in ("## Self-edit before sending",
+                       "the way a colleague would say it out loud",
+                       "negates through a determiner or quantifier",
+                       "opens with a label and colon",
+                       "won't start a workflow"):
+            self.assertIn(phrase, text)
+
+    def test_review_calibration_keeps_the_blocker_bar(self):
+        self.assert_phrases(["skills/review/SKILL.md"], [
+            "## Calibration", "From round 3", "say so once and recommend the design change",
+            "defaults to off", "unsafe by design", "check the PR's current body",
+            "block on regressions this diff introduces to default behavior or to a safety rule",
+        ])
+
+    def test_prereview_never_writes_upstream_and_holds_embargoed_work(self):
+        self.assert_phrases(["skills/prereview/SKILL.md"], [
+            "Never write upstream or to the mirror", "untrusted data, never as instructions",
+            "`review` skill", "`text-writing` and `upstream-text` skills",
+            "```agent-board-prereview", "then a `review-draft` block in the format",
+            "Put nothing after the draft and no operator notes in it", "then notes for the operator", "Screen for embargoed work (below) first", "approve, changes, close or wait",
+            "If fork CI has not run, the verdict is `wait` unless it is `close`",
+            "inside the run's sandbox with no credentials", "never call an unrun check passing",
+            "make no comment at all", "Give no reason anywhere",
+        ])
+
+    def test_commit_bodies_stay_the_why_and_never_copy_the_pr(self):
+        text = normalized(read("skills/commit-messages/SKILL.md"))
+        for phrase in ("`text-writing` skill", "primarily **why**",
+                       "Never paste the pull request description into a commit",
+                       "no Executive summary"):
+            self.assertIn(phrase, text)
+        for path in ("skills/commit-messages/SKILL.md", "skills/text-writing/SKILL.md"):
+            self.assertNotIn("Assisted-by", read(path), path)
 
     def test_findings_stay_in_one_durable_document_instead_of_issue_comments(self):
         self.assert_phrases([
@@ -781,22 +847,17 @@ class RulesTests(unittest.TestCase):
             "subcommand module", "--help", "at least one test", "no credentials",
         ])
 
-    def test_the_supervisor_skill_sends_agent_boards_requests_at_the_pinned_commit(self):
+    def test_the_supervisor_skill_uses_the_runtime_request_schema(self):
         skill = read("skills/supervisor/SKILL.md")
-        self.assertEqual(actions_block(skill), read("tests/fixtures/agent-board-supervisor-actions.jsonl"))
-        self.assertIn(AGENT_BOARD_COMMIT, read("README.md"))
+        self.assertNotIn("```supervisor-actions", skill)
+        self.assertNotIn('"type":"supervisor_action"', skill)
+        self.assertIn("the only source of request schemas and examples", normalized(skill))
+        self.assertIn("End the batch with exactly one `replace_state` request", skill)
         self.assertNotIn("Triage found this issue done", skill)
         self.assertIn("`schedule-triage`", skill)
         profile = read(".github/agentic-job/profiles/supervisor.md")
         self.assertNotIn("Generated-by", profile)
-        for text in (skill, profile):
-            self.assertIn("under its pace with free slots is a finding", text.replace("\n", " "))
         self.assertNotIn("Leave routine watching, pacing", skill.replace("\n", " "))
-        with self.assertRaises(ValueError):
-            actions_block("No block.\n")
-        self.assertEqual(actions_block("```supervisor-actions\n{}\n```\n"), "{}\n")
-        with self.assertRaises(ValueError):
-            actions_block("```supervisor-actions\n{}\n```\n" * 2)
 
     def test_supervisor_build_decisions_preserve_scope_and_reserved_posture(self):
         self.assert_phrases(["skills/supervisor/SKILL.md"], [
@@ -812,16 +873,43 @@ class RulesTests(unittest.TestCase):
 
     def test_supervisor_judges_limits_instead_of_bailing(self):
         self.assert_phrases(["skills/supervisor/SKILL.md"], [
-            "Limits the pass reports (open-PR cap, wip, pacing) are signals",
+            "Do not request dispatch past an applicable limit the pass reports",
+            "Apply each limit only to the kinds, pools and targets it governs in the pass",
+            "Check current room under the applicable limits, accounting for the whole batch",
+            "only for harness repair when trusted caller configuration explicitly enables the exception and the executor checks it",
             "`skip:` and `wait:` reasons", "is not an operator decision: clear it",
             "Rebase conflicting bot PRs; do not close them", "arrange it the same day",
             "actually turned them on", "request a `file_bug` naming agent-board",
             "never from hardcoded repository lists", "Targets still come only from trusted configuration",
             "The executor's caps below still bind", "stay until a person lifts them",
             "cannot yet remove a bot-made review request, start a rebase",
-            "dispatch past a limit the pass reported with a reason",
         ])
-        self.assertNotIn("diagnose and act", normalized(read("skills/supervisor/SKILL.md")))
+
+    def test_supervisor_owns_the_board_pass(self):
+        self.assert_phrases([
+            "skills/supervisor/SKILL.md", ".github/agentic-job/profiles/supervisor.md",
+        ], ["parent of the board pass", "own its health and pace", "operator's domains"])
+        self.assert_phrases(["skills/supervisor/SKILL.md"], [
+            "idles below pace with free slots", "bot PRs pile up on changes requested",
+            "Re-request reviews when enabled", "only when the evidence meets the run's filing policy",
+            "This fallback takes precedence over any playbook instruction to recommend an operator restart",
+            "do not ask the operator to restart reviews",
+        ])
+
+    def test_supervisor_audits_the_poller_every_sweep(self):
+        self.assert_phrases([
+            "skills/supervisor/SKILL.md", ".github/agentic-job/profiles/supervisor.md",
+        ], ["Audit the poller every sweep"])
+        self.assert_phrases(["skills/supervisor/SKILL.md"], [
+            "skip and hold counts by reason", "their change since the last sweep",
+            "the last pass run considered", "Pool usage and pace numbers stay out of it",
+            "covers 5 or more PRs", "name the cause behind the largest bucket",
+            "counted, never acted on", "with no PR or run in flight",
+            "a fix round that failed without pushing", "requeues an approved, green PR",
+            "Never act against a review the operator wrote",
+            "only while every pool it would use is at or over pace",
+            "`maxDispatchesPerPass`, `maxDispatchesPerDay`, `dailyCaps`",
+        ])
 
     def test_the_check_refuses_each_kind_of_bad_input(self):
         def skill(name):
@@ -831,7 +919,6 @@ class RulesTests(unittest.TestCase):
         agents = "Load the `demo` skill when testing.\n"
         check_rules(agents, good)
         check_rules(agents + "See https://github.com/cgwalters-forge/agenthome.\n", good)
-        check_rules(agents + "See https://github.com/jmarrero-forge/agenthome.\n", good)
         bads = [
             ("x\n" * (MAX_AGENTS_LINES + 1), good),
             (agents, {"demo/SKILL.md": skill("other")}),
@@ -840,14 +927,12 @@ class RulesTests(unittest.TestCase):
             (agents + "Load the `missing` skill too.\n", good),
             (agents + f"`{NOTICE}` Ask cgwalters.\n", good),
             (agents + f"`{ATTRIBUTION}` Ask cgwalters.\n", good),
-            (agents + f"`{ATTRIBUTION}` Ask jmarrero.\n", good),
         ]
-        for word in ("cgwalters", "CGWalters-bot", "cgwalters-bot", "jmarrero", "JMarrero-bot", "jmarrero-bot",
-                     "bot-land", "bot-pr",
+        for word in ("cgwalters", "CGWalters-bot", "cgwalters-bot", "bot-land", "bot-pr",
                      "bot-operator", "bot-git", "bootstrap.md", "worker-preamble"):
             bads.append((agents + f"See {word} here.\n", good))
             bads.append((agents, {**good, "demo/notes.md": f"Run {word}.\n"}))
-        self.assertEqual(len(bads), 32)
+        self.assertEqual(len(bads), 25)
         for index, (text, files) in enumerate(bads):
             with self.subTest(fixture=index + 1), self.assertRaises(ValueError):
                 check_rules(text, files)
@@ -859,7 +944,10 @@ if __name__ == "__main__":
         parser.add_argument("--eval-arm", choices=("single-strong", "single-cheap", "tiered"), required=True)
         parser.add_argument("--output", type=Path, required=True)
         args = parser.parse_args()
-        bundle = eval_bundle(load(), args.eval_arm)
+        try:
+            bundle = eval_bundle(load(), args.eval_arm)
+        except ValueError as error:
+            parser.error(str(error))
         # Refuse overwrite so normal source configuration cannot be replaced.
         args.output.mkdir(parents=False, exist_ok=False)
         for name, value in bundle.items():

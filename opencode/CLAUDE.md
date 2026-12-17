@@ -29,7 +29,7 @@ Otherwise use `rg` and scoped reads; do not retry or install the missing tools.
 
 Skills are [Agent Skills](https://agentskills.io) in `~/.agents/skills/<name>/SKILL.md` (and `.agents/skills/` in a project), each starting with YAML frontmatter that has a `name` and a `description` saying when to use it. If your agent doesn't load skills natively, list that directory at session start and read each skill's frontmatter; when a task matches a description, or you are told to load a skill by name, read its `SKILL.md` in full and follow it. A skill may refer to sibling files by paths relative to its own directory.
 
-- Load the `commit-messages` skill before writing a commit message or pull request description, or folding a fix into existing commits.
+- Load the `text-writing` skill before writing a commit message, pull request description, issue, review or comment, and the `commit-messages` skill before writing a commit message or pull request description, or folding a fix into existing commits.
 - Load the `upstream-text` skill before writing a pull request description or a comment on a forge.
 - Load the `subagent-review` skill at the start of a non-trivial task in an interactive session.
 - Load the `commit-review` skill before pushing, opening a pull request, or declaring a commit task complete.
@@ -55,6 +55,6 @@ Keep shell scripts under about 10 lines, including inline `run:` steps. On GitHu
 
 Never add a `Signed-off-by` line to a commit you generate, edit or rebase; that is for the human to add. Never remove one that is already there.
 
-Generated commits MUST end with the trailer `Generated-by: https://github.com/jmarrero-bot#llms`, unless the project's guidelines say otherwise; leave it out when the run's instructions say the harness adds the attribution trailer itself, so a commit never carries two. Use that one trailer, the same line that ends your pull request text, and never name a model, provider or tool: nearly every change is the work of several models, often from more than one provider.
+Generated commits MUST end with the trailer `Generated-by: https://github.com/cgwalters/#llms`, unless the project's guidelines say otherwise; leave it out when the run's instructions say the harness adds the attribution trailer itself, so a commit never carries two. Use that one trailer, the same line that ends your pull request text, and never name a model, provider or tool: nearly every change is the work of several models, often from more than one provider.
 
 Unless the project's guidelines say otherwise, every Markdown file you create or substantially rewrite (not pull request or issue text) starts, as the first line under its title (or the first line if it has none), with the notice `> This text is LLM generated.`; keep the notice verbatim, put any context sentences on a following line ("Nothing in it was run."), and replace an existing notice that names a model or uses older wording with it. Exempt are files that are input to an agent (AGENTS.md, CLAUDE.md, SKILL.md, task or review prompts), issue and PR templates, test fixtures and golden files, license and NOTICE files, vendored or tool-generated files, and changelogs.
